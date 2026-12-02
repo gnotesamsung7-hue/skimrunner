@@ -24,8 +24,20 @@ import android.webkit.WebViewClient;
 
 import androidx.webkit.WebViewAssetLoader;
 
+import android.net.wifi.WifiManager;
+
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
+import java.net.SocketTimeoutException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Enumeration;
 import java.util.List;
 
 /**
@@ -138,6 +150,129 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void exit() { runOnUiThread(MainActivity.this::finish); }
+
+        /** Phone motion controller: "thr,pitch,roll,joyX,joyY,reset,hz" while packets arrive, else "". */
+        @JavascriptInterface
+        public String motion() {
+            if (System.currentTimeMillis() - mLastMs > 1000) return "";
+            return mThr + "," + mPitch + "," + mRoll + "," + mJx + "," + mJy + "," + mReset + "," + mHz;
+        }
+
+        @JavascriptInterface
+        public String ips() { return android.text.TextUtils.join("  ", localIps()); }
+
+        @JavascriptInterface
+        public void openController() {
+            runOnUiThread(() -> startActivity(new Intent(MainActivity.this, ControllerActivity.class)));
+        }
+    }
+
+    // ------------------------------------------------------------------ phone motion controller link
+    // Same protocol as FPV Motion Sim: UDP 47801. The sim broadcasts a 5-byte "FPS1" beacon once a second;
+    // the controller phone sends 26-byte "FPC1" packets ~60/s: magic, ver 3, thrust, pitch, roll, joyX, joyY, reset.
+    static final int PAD_PORT = 47801, MAGIC_PAD = 0x46504331, MAGIC_SIM = 0x46505331, PAD_PACKET_SIZE = 26;
+    private volatile boolean linkRun;
+    private volatile DatagramSocket linkSock;
+    private WifiManager.MulticastLock linkLock;
+    private volatile InetAddress padAddr;
+    private volatile float mThr, mPitch, mRoll, mJx, mJy;
+    private volatile int mReset, mHz;
+    private volatile long mLastMs;
+
+    private void startLink() {
+        if (linkRun) return;
+        linkRun = true;
+        try {
+            WifiManager w = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            linkLock = w.createMulticastLock("skimrunner-pad");
+            linkLock.setReferenceCounted(false);
+            linkLock.acquire();
+        } catch (Exception ignored) { }
+        new Thread(() -> {
+            try {
+                DatagramSocket s = new DatagramSocket(null);
+                s.setReuseAddress(true); s.setBroadcast(true); s.setSoTimeout(300);
+                s.bind(new InetSocketAddress(PAD_PORT));
+                linkSock = s;
+            } catch (Exception e) { linkRun = false; return; }
+            new Thread(this::beaconLoop, "pad-beacon").start();
+            receiveLoop();
+        }, "pad-link").start();
+    }
+
+    private void stopLink() {
+        linkRun = false;
+        DatagramSocket s = linkSock; linkSock = null;
+        if (s != null) s.close();
+        try { if (linkLock != null) linkLock.release(); } catch (Exception ignored) { }
+    }
+
+    private void beaconLoop() {
+        byte[] b = ByteBuffer.allocate(5).putInt(MAGIC_SIM).put((byte) 4).array();
+        while (linkRun) {
+            DatagramSocket s = linkSock;
+            if (s == null) break;
+            try {
+                InetAddress p = padAddr;
+                if (p != null) s.send(new DatagramPacket(b, b.length, p, PAD_PORT));
+                for (InetAddress a : broadcastAddresses()) s.send(new DatagramPacket(b, b.length, a, PAD_PORT));
+            } catch (Exception ignored) { }
+            try { Thread.sleep(1000); } catch (InterruptedException e) { break; }
+        }
+    }
+
+    private void receiveLoop() {
+        byte[] buf = new byte[64];
+        int packets = 0;
+        long window = System.currentTimeMillis();
+        while (linkRun) {
+            DatagramSocket s = linkSock;
+            if (s == null) break;
+            DatagramPacket p = new DatagramPacket(buf, buf.length);
+            try { s.receive(p); } catch (SocketTimeoutException e) { continue; } catch (Exception e) { break; }
+            if (p.getLength() < PAD_PACKET_SIZE) continue;
+            ByteBuffer bb = ByteBuffer.wrap(buf, 0, p.getLength());
+            if (bb.getInt() != MAGIC_PAD || bb.get() != 3) continue;
+            mThr = Math.max(-1f, Math.min(1f, bb.getFloat()));
+            mPitch = bb.getFloat();
+            mRoll = bb.getFloat();
+            mJx = Math.max(-1f, Math.min(1f, bb.getFloat()));
+            mJy = Math.max(-1f, Math.min(1f, bb.getFloat()));
+            mReset = bb.get();
+            padAddr = p.getAddress();
+            long now = System.currentTimeMillis();
+            mLastMs = now;
+            packets++;
+            if (now - window >= 1000) { mHz = packets; packets = 0; window = now; }
+        }
+    }
+
+    static List<String> localIps() {
+        List<String> out = new ArrayList<>();
+        try {
+            for (Enumeration<NetworkInterface> e = NetworkInterface.getNetworkInterfaces(); e.hasMoreElements(); ) {
+                NetworkInterface ni = e.nextElement();
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                for (Enumeration<InetAddress> a = ni.getInetAddresses(); a.hasMoreElements(); ) {
+                    InetAddress ad = a.nextElement();
+                    if (ad instanceof Inet4Address) out.add(ad.getHostAddress());
+                }
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    static List<InetAddress> broadcastAddresses() {
+        List<InetAddress> out = new ArrayList<>();
+        try {
+            for (Enumeration<NetworkInterface> e = NetworkInterface.getNetworkInterfaces(); e.hasMoreElements(); ) {
+                NetworkInterface ni = e.nextElement();
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                for (InterfaceAddress ia : ni.getInterfaceAddresses()) if (ia.getBroadcast() != null) out.add(ia.getBroadcast());
+            }
+            out.add(InetAddress.getByName("255.255.255.255"));
+        } catch (Exception ignored) { }
+        return out;
     }
 
     private static boolean isPad(int source) {
@@ -270,10 +405,12 @@ public class MainActivity extends Activity {
         if (web != null) web.onResume();
         hideSystemUi();
         findPad();
+        startLink();
     }
 
     @Override
     protected void onPause() {
+        stopLink(); // frees UDP 47801 so this phone can become the controller
         if (web != null) web.onPause();
         super.onPause();
     }

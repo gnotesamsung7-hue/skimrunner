@@ -59,5 +59,16 @@ https://gnotesamsung7-hue.github.io/skimrunner/
    - A standard EdgeTX model uses **AETR**, so tap **Preset: EdgeTX AETR**, or use **Detect** on each line and move that stick.
    - Put the radio's 3-position switch on CH5, a 2-position switch on CH6, and the momentary button on CH7 in the model's Mixes.
 
+## Phone motion controller (same as FPV Motion Sim)
+Fly by tilting a second phone held like a pistol grip. It uses the same UDP link (port 47801), grip, Zero / Level,
+dead zones and Cine/Normal/Sport smoothing as FPV Motion Sim. So either app can be the controller.
+1. Put both phones on the same Wi-Fi, or connect one to the other's hotspot.
+2. Second phone: SkimRunner > **Phone Controller** > **This phone is the controller**.
+3. First phone: just open SkimRunner. It shows *Phone motion controller connected*.
+- Flight mode picks the feel: ASSIST = Cine, HORIZON = Normal, ACRO = Sport. Slide and climb speeds are 4x the drone sim's,
+  to suit the bigger, faster world.
+- Full trigger or Vol+ = full cruise thrust. Boost, fire, wings and mode stay on the game phone's screen (or the radio).
+- Priority: phone controller > radio > touch sticks.
+
 ## If a build fails
 Open **Actions**, click the red run, then the red step. Copy the last ~30 lines (or take a screenshot) and paste them to Claude.

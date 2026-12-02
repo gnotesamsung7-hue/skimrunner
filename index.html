@@ -80,7 +80,7 @@ PILOT</div>
   <div class="small" style="margin:-4px 0 10px">Practice: easier gaps, no shield damage, turrets don't shoot back. Open Space: free flight, no obstacles at all. Scores aren't saved in either.</div>
   <div class="grid">
     <button data-go="hangar" style="border-color:#ffd23a">&#128640; Hangar: <b id="shipName">AGILA-7</b></button>
-    <button data-go="calib">Radio &amp; Rates</button><button data-go="studio">Sound Studio</button>
+    <button data-go="calib">Radio &amp; Rates</button><button data-go="phonectl">&#128241; Phone Controller</button><button data-go="studio">Sound Studio</button>
     <button data-go="share">Share / QR</button><button data-go="art">Art Prompts</button>
     <button data-go="settings">Settings</button><button data-go="help">How to Fly</button>
   </div>
@@ -92,6 +92,22 @@ PILOT</div>
   <h2>Hangar</h2><div class="small">Pick your ship. Your choice is saved.</div>
   <div id="shipGrid" class="shipgrid"></div>
   <div class="row"><button data-back>Back</button></div>
+</div></div></div>
+<div id="phonectl" class="screen"><div class="wrap"><div class="panel">
+  <h2>Phone Motion Controller</h2>
+  <div style="font-size:14px;line-height:1.55">
+  Fly by tilting a <b>second phone</b>, the same way as FPV Motion Sim. It works on the same Wi-Fi or one phone's hotspot, with no internet.<br>
+  1. Put both phones on the same Wi-Fi, or connect one to the other's hotspot.<br>
+  2. On the <b>second phone</b>, open SkimRunner &rarr; Phone Controller &rarr; <b>This phone is the controller</b>.
+     (The FPV Motion Sim controller works too &mdash; same link.)<br>
+  3. Keep <b>this</b> phone on SkimRunner. It connects by itself and shows <i>Phone motion controller connected</i>.<br><br>
+  <b>Grip:</b> right hand, phone upright, screen facing right, back in your palm. Hold your normal resting angle and tap <b>Zero / Level</b>.<br>
+  <b>Tilt wrist</b> forward/back = dive / climb &middot; <b>tip the top right/left</b> = bank &amp; turn (faster turns at speed)<br>
+  <b>Thumb joystick</b> = slide sideways / climb &middot; <b>trigger bar</b> or <b>Vol+</b> = thrust &middot; <b>Auto pilot</b> button on the controller = autopilot here.<br>
+  Flight mode sets the feel: ASSIST = Cine (smooth), HORIZON = Normal, ACRO = Sport (sharp). Fire, wings, mode and boost stay on this phone's screen (or the radio).
+  </div>
+  <div class="panel small" id="pcStatus"></div>
+  <div class="row"><button id="bBeCtl" class="big" style="font-size:18px">This phone is the controller</button><button data-back>Back</button></div>
 </div></div></div>
 <div id="calib" class="screen"><div class="wrap" id="calibBody"></div></div>
 <div id="studio" class="screen"><div class="wrap"><div class="panel">
@@ -249,6 +265,8 @@ function readControls(){
     IN.mode=TS.mode;IN.wingsOpen=TS.wings;IN.fire=TS.fire;IN.boost=TS.boost;
   }
   if(S.invPitch)IN.pitch=-IN.pitch;
+  pollMotion(); // phone controller beats radio and touch for flying (same priority as FPV Motion Sim)
+  if(MOT.active)IN.thr=clamp(MOT.thr,0,1)*.92; // full trigger / Vol+ = full cruise; boost stays on the BOOST button
 }
 function stickGeo(){const r=Math.min(80,H*0.16);return{r,L:{x:r+46,y:H-r-34},R:{x:W-r-46,y:H-r-34}};}
 const touchEl=$('touch');
@@ -268,7 +286,7 @@ $('tAuto').addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefau
 function layoutTouch(){
   const g=stickGeo(),radio=IN.src==='radio',play=state==='play';
   const pos=(id,x,y,show)=>{const el=$(id);el.classList.toggle('on',!!show);if(show){el.style.left=(x-el.offsetWidth/2)+'px';el.style.top=(y-el.offsetHeight/2)+'px';}};
-  touchEl.style.display=play&&!radio?'block':'none';
+  touchEl.style.display=play&&!radio&&!MOT.active?'block':'none';
   pos('tFire',W-60,g.R.y-g.r-70,play&&(!radio||S.map.fire[0]<0));
   pos('tBoost',60,g.L.y-g.r-62,play&&!radio);
   pos('tWings',W-150,g.R.y-g.r-90,play&&(!radio||S.map.wings[0]<0));
@@ -606,7 +624,7 @@ let practice=false,openSpace=false;
 let state='menu',T=0,flash=0,banner={text:'',t:0},lastSkimChime=0;
 const fwd=new THREE.Vector3(),vR=new THREE.Vector3(),vU=new THREE.Vector3(),tmp=new THREE.Vector3(),tmp2=new THREE.Vector3(),axisV=new THREE.Vector3(),dq=new THREE.Quaternion();
 
-function resetShip(){P.pos.set(0,30,20);P.q.identity();P.vel.set(0,0,-60);P.w.set(0,0,0);P.speed=60;P.maxShield=SH.shield;P.shield=P.maxShield;P.boost=.3;P.score=0;P.dist=0;P.mult=1;P.chain=0;
+function resetShip(){M.init=false;P.pos.set(0,30,20);P.q.identity();P.vel.set(0,0,-60);P.w.set(0,0,0);P.speed=60;P.maxShield=SH.shield;P.shield=P.maxShield;P.boost=.3;P.score=0;P.dist=0;P.mult=1;P.chain=0;
   P.wingT=0;P.lastHit=-9;P.sector=-1;P.kills=0;P.rings=0;P.time=0;flash=0;P.shake=0;
   lasers.forEach(l=>{l.life=0;l.m.visible=false;});ebolts.forEach(b=>{b.life=0;b.m.visible=false;});}
 function newRun(pr,os){practice=!!pr||!!os;openSpace=!!os;setAuto(false);clearWorld();runSeed=(Math.random()*1e6)|0;resetShip();ensureSegs(0,99);TS.thr=.2;state='play';showScreen(null);audioInit();sfx('start');layoutTouch();
@@ -618,10 +636,50 @@ function die(){state='over';boom(P.pos.x,P.pos.y,P.pos.z-6,14,0xff8030);sfx('gam
   const sc=Math.floor(P.score),nb=sc>BEST;if(nb){BEST=sc;lsSet('skim_best',String(BEST));}
   setTimeout(()=>{if(state!=='over')return;$('overStats').innerHTML=`Score <b>${sc.toLocaleString()}</b>${nb?' &mdash; NEW BEST!':''}<br>Distance ${(P.dist/1000).toFixed(2)} km &middot; Sector ${P.sector+1}<br>Turrets/rocks destroyed ${P.kills} &middot; Rings ${P.rings}<br>Best ${BEST.toLocaleString()}`;showScreen('over');},1300);}
 
+// ---- Phone motion controller (same protocol + settings as FPV Motion Sim) ----
+// A 2nd phone in a pistol grip sends tilt over Wi-Fi (UDP 47801, "FPC1"). Point-to-fly:
+// wrist pitch = climb/dive angle, wrist roll = bank + yaw rate (more with speed), thumb joystick = slide / climb.
+// Cine / Normal / Sport values copied from FpvPhysicsEngine.RateMode, mapped to ASSIST / HORIZON / ACRO.
+const RATE_MODES=[{s:.35,yaw:.9,climb:1.5,strafe:2},{s:.15,yaw:1.5,climb:3,strafe:4},{s:.06,yaw:2.4,climb:5,strafe:6}];
+const MSCALE=4; // slide/climb speeds x4: this world is much bigger and faster than the drone sim
+const MOT={active:false,thr:0,pitch:0,roll:0,jx:0,jy:0,reset:-1,hz:0};
+const M={pitch:0,roll:0,jx:0,jy:0,yaw:0,camPitch:0,init:false,lastYawRate:0};
+const _me=new THREE.Euler();
+const mdz=(v,d)=>Math.abs(v)<d?0:(v-Math.sign(v)*d)/(1-d);
+function pollMotion(){
+  let s='';if(window.AndroidPad&&AndroidPad.motion){try{s=AndroidPad.motion();}catch(e){}}
+  const was=MOT.active;
+  if(!s)MOT.active=false;
+  else{const v=s.split(',').map(Number);MOT.active=true;[MOT.thr,MOT.pitch,MOT.roll,MOT.jx,MOT.jy]=v;MOT.hz=v[6];
+    if(MOT.reset>=0&&v[5]!==MOT.reset&&state==='play'){setAuto(true);toast('Auto pilot (from controller phone)');}MOT.reset=v[5];}
+  if(was!==MOT.active){toast(MOT.active?'Phone motion controller connected':'Phone motion controller disconnected');if(!MOT.active){MOT.reset=-1;M.init=false;}updatePadStatus();}
+}
+function motionAttitude(dt,mode){
+  const r=RATE_MODES[mode],a=1-Math.exp(-dt/r.s);
+  if(!M.init){fwd.set(0,0,-1).applyQuaternion(P.q);M.yaw=Math.atan2(fwd.x,-fwd.z);M.pitch=M.roll=M.jx=M.jy=0;M.init=true;}
+  M.pitch+=(clamp(MOT.pitch,-60,60)-M.pitch)*a;M.roll+=(clamp(MOT.roll,-60,60)-M.roll)*a;
+  M.jx+=(mdz(MOT.jx,.08)-M.jx)*a;M.jy+=(mdz(MOT.jy,.08)-M.jy)*a;
+  const roll=mdz(M.roll/60,.04)*60,maxV=lerp(175,135,P.wingT)*SH.spd,sf=.35+.65*Math.min(P.speed/maxV,1);
+  let yawRate=roll*r.yaw*sf*D2R*SH.turn;
+  if(P.auto){ // autopilot in motion mode: swing the heading back down the course, then hand back
+    courseTarget(tmp);let d=Math.atan2(tmp.x-P.pos.x,-(tmp.z-P.pos.z))-M.yaw;d=Math.atan2(Math.sin(d),Math.cos(d));
+    yawRate=clamp(d*3,-2.5,2.5);P.autoOk=Math.abs(d)<.05?P.autoOk+dt:0;
+    if(P.autoOk>.4){setAuto(false);toast('On course — you have control');}}
+  const op=M.camPitch;M.yaw+=yawRate*dt;
+  M.camPitch=mdz(M.pitch/60,.03)*60*.9*D2R;
+  const camRoll=roll*.5*D2R;
+  P.q.setFromEuler(_me.set(M.camPitch,-M.yaw,-camRoll,'YXZ'));
+  P.w.set((M.camPitch-op)/dt,-yawRate,-camRoll*2);P.rollRate=P.w.z;
+  vR.set(1,0,0).applyQuaternion(P.q);vU.set(0,1,0).applyQuaternion(P.q);fwd.set(0,0,-1).applyQuaternion(P.q);
+  P.bank=Math.atan2(vR.y,vU.y);P.pitch=Math.asin(clamp(fwd.y,-1,1));
+  const acc=Math.abs(yawRate-M.lastYawRate)/dt;M.lastYawRate=yawRate;return acc;
+}
 function step(dt){
   P.time+=dt;
   P.wingT=clamp(P.wingT+(IN.wingsOpen?1:-1)*dt*2.2,0,1);P.hitR=lerp(2.0,3.2,P.wingT)*SH.hit;
   const mode=P.mode=IN.mode,rm=lerp(.8,1,P.wingT)*(mode===0?.55:1)*SH.turn;
+  let angAcc=0;
+  if(MOT.active)angAcc=motionAttitude(dt,mode);else{
   let wx=-bfRate(IN.pitch,S.rates.pitch)*rm*D2R,wy=-bfRate(IN.yaw,S.rates.yaw)*rm*D2R,wz=-bfRate(IN.roll,S.rates.roll)*rm*D2R;
   vR.set(1,0,0).applyQuaternion(P.q);vU.set(0,1,0).applyQuaternion(P.q);fwd.set(0,0,-1).applyQuaternion(P.q);
   P.bank=Math.atan2(vR.y,vU.y);P.pitch=Math.asin(clamp(fwd.y,-1,1));
@@ -637,14 +695,17 @@ function step(dt){
   }
   const a=1-Math.exp(-(mode===2?22:12)*dt),ox=P.w.x,oy=P.w.y,oz=P.w.z;
   P.w.x+=(wx-P.w.x)*a;P.w.y+=(wy-P.w.y)*a;P.w.z+=(wz-P.w.z)*a;
-  const angAcc=Math.hypot(P.w.x-ox,P.w.y-oy,P.w.z-oz)/dt;P.rollRate=P.w.z;
+  angAcc=Math.hypot(P.w.x-ox,P.w.y-oy,P.w.z-oz)/dt;P.rollRate=P.w.z;
   const ang=P.w.length()*dt;if(ang>1e-7){axisV.copy(P.w).normalize();dq.setFromAxisAngle(axisV,ang);P.q.multiply(dq).normalize();}
+  }
   // thrust
   P.thr=IN.thr;const maxS=lerp(175,135,P.wingT)*SH.spd,minS=25;
   P.boosting=(P.thr>.93||IN.boost)&&P.boost>.01;if(P.boosting){P.boost=Math.max(0,P.boost-.2*SH.bDrain*dt);}
   const tgt=(minS+P.thr*(maxS-minS))*(P.boosting?1.5:1);
   P.speed+=(tgt-P.speed)*(1-Math.exp(-(P.boosting?2.5:1.2)*dt));
-  fwd.set(0,0,-1).applyQuaternion(P.q);tmp.copy(fwd).multiplyScalar(P.speed);P.vel.lerp(tmp,1-Math.exp(-[6,4.5,3][mode]*dt));
+  fwd.set(0,0,-1).applyQuaternion(P.q);tmp.copy(fwd).multiplyScalar(P.speed);
+  if(MOT.active){const r=RATE_MODES[mode];tmp.x+=Math.cos(M.yaw)*M.jx*r.strafe*MSCALE;tmp.z+=Math.sin(M.yaw)*M.jx*r.strafe*MSCALE;tmp.y+=M.jy*r.climb*MSCALE;}
+  P.vel.lerp(tmp,1-Math.exp(-[6,4.5,3][mode]*dt));
   // move with sub-steps + collisions
   const prevZ=P.pos.z,travel=P.vel.length()*dt,n=Math.min(24,Math.max(1,Math.ceil(travel/1.2)));
   let minD=1e9,nearC=null;
@@ -879,7 +940,7 @@ function drawGauges(g){
   bar(g,x1-12,y,10,h,P.boost,P.boost>.98?'#fff':AMB,'HYP',Math.round(P.boost*100));
   const by=H*.885;g.textAlign='center';g.font='bold 13px system-ui';
   g.fillStyle=HC+'.85)';g.fillText(['ASSIST','HORIZON','ACRO'][P.mode]+'  ·  WINGS '+(P.wingT>.95?'ATTACK':P.wingT<.05?'CRUISE':'MOVING')+'  ·  '+(P.wingT>.95?'LASERS ARMED':'LASERS SAFE'),W/2,by);
-  g.font='11px system-ui';g.fillStyle='#8ab';g.fillText(SH.name+'  ·  '+(IN.src==='radio'?'RADIO: '+IN.name.slice(0,28):'TOUCH')+'  ·  '+VER,W/2,by+16);
+  g.font='11px system-ui';g.fillStyle='#8ab';g.fillText(SH.name+'  ·  '+(MOT.active?'PHONE MOTION '+MOT.hz+' Hz':IN.src==='radio'?'RADIO: '+IN.name.slice(0,28):'TOUCH')+'  ·  '+VER,W/2,by+16);
 }
 function drawTop(g){
   g.textAlign='center';g.fillStyle=HC+'.95)';g.font='bold 22px monospace';g.fillText(Math.floor(P.score).toLocaleString(),W/2,H*.11);
@@ -901,18 +962,18 @@ function drawWarnings(g){
   if(P.wrongWay)warn('WRONG WAY',AMB);
 }
 function drawSticks(g){
-  if(IN.src==='radio')return;const sg=stickGeo();g.lineWidth=2;
+  if(IN.src==='radio'||MOT.active)return;const sg=stickGeo();g.lineWidth=2;
   for(const s of['L','R']){const c=sg[s];g.strokeStyle='rgba(127,255,212,.35)';g.beginPath();g.arc(c.x,c.y,sg.r,0,7);g.stroke();
     const kx=s==='L'?TS.L.x:TS.R.x,ky=s==='L'?-TS.thr:-TS.R.y;g.fillStyle='rgba(127,255,212,.35)';g.beginPath();g.arc(c.x+kx*sg.r,c.y+ky*sg.r,sg.r*.3,0,7);g.fill();}
   g.fillStyle='#8ab';g.font='10px system-ui';g.textAlign='center';g.fillText('THROTTLE / YAW',sg.L.x,sg.L.y+sg.r+12);g.fillText('PITCH / ROLL',sg.R.x,sg.R.y+sg.r+12);
 }
 
 // ======================= MENUS =======================
-const SCREENS=['hangar','title','calib','studio','share','art','settings','help','pause','over'];
+const SCREENS=['phonectl','hangar','title','calib','studio','share','art','settings','help','pause','over'];
 let screenStack=[],calibOpen=false;
 function showScreen(id){SCREENS.forEach(s=>$(s).classList.toggle('on',s===id));calibOpen=id==='calib';if(id==='title'){$('best').textContent=BEST.toLocaleString();}}
 function go(id){screenStack.push(SCREENS.find(s=>$(s).classList.contains('on')));
-  if(id==='hangar')buildHangar();if(id==='calib')buildCalib();if(id==='studio')renderSlots();if(id==='share')buildShare();if(id==='art')buildArt();if(id==='settings')buildSettings();showScreen(id);}
+  if(id==='hangar')buildHangar();if(id==='phonectl')buildPhoneCtl();if(id==='calib')buildCalib();if(id==='studio')renderSlots();if(id==='share')buildShare();if(id==='art')buildArt();if(id==='settings')buildSettings();showScreen(id);}
 function back(){const p=screenStack.pop()||(state==='pause'?'pause':'title');showScreen(p);}
 document.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>{audioInit();go(b.dataset.go);}));
 document.querySelectorAll('[data-back]').forEach(b=>b.addEventListener('click',back));
@@ -927,8 +988,8 @@ window.onBack=()=>{if(state==='play'){pauseGame();return true;}const on=SCREENS.
 addEventListener('keydown',e=>{if(e.key==='Escape'||e.key==='p'){if(state==='play')pauseGame();else if(state==='pause')resumeGame();}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){pauseGame();if(AU.ctx)AU.ctx.suspend();}else if(AU.ctx)AU.ctx.resume();});
 let toastT=0;function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>t.style.display='none',2600);}
-function updatePadStatus(){$('padStatus').innerHTML=IN.name?`&#9989; Radio connected: <b>${IN.name.replace(/</g,'&lt;')}</b> &mdash; ${IN.raw.length} channels. Check mapping in Radio &amp; Rates.`:
-  'No radio detected &mdash; touch sticks active. Plug in the RadioMaster Pocket (USB-C OTG) and choose <b>USB Joystick (HID)</b> on the radio.';}
+function updatePadStatus(){$('padStatus').innerHTML=(MOT.active?'&#128241; <b>Phone motion controller connected</b> &mdash; tilt to fly. ':'')+(IN.name?`&#9989; Radio connected: <b>${IN.name.replace(/</g,'&lt;')}</b> &mdash; ${IN.raw.length} channels. Check mapping in Radio &amp; Rates.`:
+  'No radio detected &mdash; touch sticks active. Plug in the RadioMaster Pocket (USB-C OTG) and choose <b>USB Joystick (HID)</b> on the radio.');}
 
 // --- Radio & Rates ---
 const FN=[['thr','Throttle (thrust / boost)','up'],['yaw','Yaw (rudder)','right'],['pitch','Pitch','up'],['roll','Roll (aileron)','right'],
@@ -1008,6 +1069,15 @@ function drawCalib(dt){
     if(i>=0){S.modeBtn=i;TS.mode=0;save();detectBtn=null;toast('Flight mode → Button '+(i+1));buildCalib();}
     else if(detectBtn.t<=0){detectBtn=null;$('detMsg').textContent='No button pressed - try again.';}}
 }
+// --- phone motion controller screen ---
+function buildPhoneCtl(){
+  const app=!!(window.AndroidPad&&AndroidPad.openController);let ips='';try{ips=app?AndroidPad.ips():'';}catch(e){}
+  $('pcStatus').innerHTML=!app?'The phone controller needs the Android app (the browser version cannot use the Wi-Fi link).':
+    (MOT.active?`&#9989; Connected &mdash; ${MOT.hz} packets/s.`:'Waiting for a controller phone&hellip;')+
+    `<br>If it doesn't connect by itself, type this phone's IP on the controller: <b>${ips||'(no Wi-Fi)'}</b>`;
+  $('bBeCtl').style.display=app?'':'none';
+}
+$('bBeCtl').onclick=()=>{try{AndroidPad.openController();}catch(e){toast('Needs the Android app');}};
 // --- hangar / ship select ---
 function applyShipLook(){
   mWing.color.setHex(SH.hull);mStripeB.color.setHex(SH.sA);mStripeR.color.setHex(SH.sB);mBoltR.color.setHex(SH.lA);mBoltG.color.setHex(SH.lB);
